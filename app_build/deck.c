@@ -66,6 +66,11 @@ Deck39_Card deck39_draw(Deck39_Deck *deck) {
     return c;
 }
 
+void deck39_discard(Deck39_Deck *deck) {
+    if (!deck || deck39_is_empty(deck)) return;
+    deck->top_index++;
+}
+
 Deck39_Card deck39_peek(const Deck39_Deck *deck) {
     Deck39_Card c = {0};
     if (!deck || deck39_is_empty(deck)) return c;

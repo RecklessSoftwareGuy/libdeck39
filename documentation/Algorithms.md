@@ -85,6 +85,7 @@ The pattern repeats with a strict period of 4, ensuring each card's 6 bits are p
 | `deck39_init()` | O(N) | O(1) | N = 52 or 54 |
 | `deck39_shuffle()` | O(N) | O(1) | Fisher-Yates, undrawn cards only |
 | `deck39_draw()` | O(1) | O(1) | Index increment |
+| `deck39_discard()` | O(1) | O(1) | Index increment without return |
 | `deck39_peek()` | O(1) | O(1) | Index read |
 | `deck39_cards_remaining()` | O(1) | O(1) | Arithmetic subtraction |
 | `deck39_is_empty()` | O(1) | O(1) | Comparison |

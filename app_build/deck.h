@@ -142,6 +142,12 @@ void deck39_shuffle(Deck39_Deck *deck);
 Deck39_Card deck39_draw(Deck39_Deck *deck);
 
 /**
+ * @brief Discards (removes) the top card from the deck without returning it.
+ * @param deck Pointer to the Deck structure. Time complexity: O(1).
+ */
+void deck39_discard(Deck39_Deck *deck);
+
+/**
  * @brief Peeks at the top card without removing it.
  * @param deck Pointer to the Deck structure. Time complexity: O(1).
  * @return The top card, or {.data = 0} if empty.

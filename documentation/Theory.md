@@ -60,7 +60,8 @@ All public symbols use the `deck39_` prefix (functions) or `DECK39_` prefix (typ
 ### Stack-Based Draw Model
 
 The `top_index` field acts as a stack pointer. Drawing a card increments the index without modifying the underlying array, enabling:
-- **O(1) draw** — index increment
+- **O(1) draw** — index increment and return
+- **O(1) discard** — index increment (ignoring return value avoids overhead)
 - **O(1) reset** — index reset to 0
 - **Non-destructive shuffles** — `deck39_shuffle()` only permutes undrawn cards
 
