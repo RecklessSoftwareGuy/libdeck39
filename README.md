@@ -1,2 +1,5 @@
-# libdeck39
-A high-performance C library designed for extreme memory optimization in card game state management. By utilizing custom bit-packing logic, libdeck39 compresses a full 52-card deck into just 39 bytes (312 bits) of storage, achieving a ~75% reduction in footprint compared to standard byte-array representations.
+6-Bit Card Schema:
+[ S S | R R R R ]
+  |     |
+  |     +-- Rank (0-15): 1=Ace, 11=Jack, 12=Queen, 13=King
+  +-------- Suit (0-3): 0=Clubs, 1=Diamonds, 2=Hearts, 3=Spades
