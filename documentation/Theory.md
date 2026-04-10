@@ -1,20 +1,80 @@
 # Theory
 
 ## Introduction
-The `libdeck39` project encapsulates a highly optimized C library for standard card deck management. Adhering to robust system engineering principles, it heavily capitalizes on standard constraints to completely minimize footprint, negating the usage of unpredictable or costly dynamic assignments.
+
+`libdeck39` is a zero-allocation C99 library designed for compact representation and manipulation of standard playing card decks. The library encodes each card into exactly **6 bits**, enabling a full 52-card deck to be stored in just **39 bytes** — a 25% reduction over naive `uint8_t`-per-card storage.
+
+Every design decision prioritizes predictability: no dynamic memory, no hidden state, and deterministic performance characteristics across all operations.
+
+---
 
 ## 6-Bit Encoding Theory
-Standard playing card distributions are universally tracked using 2 distinct properties: **Suit** and **Rank**.
-With 4 permutations of Suit and 15 meaningful permutations of Rank (1-13 normally, +2 Jokers), we theoretically only require:
-- 2 bits for Suit (`00` through `11`)
-- 4 bits for Rank (`0001` through `1111`)
 
-Consolidating both values forces the minimum envelope of representation per card down to **6 bits**. In native C, the smallest accessible standalone primitive is `uint8_t` (8 bits). In unpacked deployments, using the native `uint8_t` incurs a 25% waste margin per card ($2/8$ bits completely unused).
+A standard playing card has two properties:
 
-By writing the consecutive bytes linearly across `uint8_t` arrays, we can weave 4 cards perfectly into 3 bytes. At a scale of 52 cards, the contiguous sequence of these tightly packed structures spans exactly 39 bytes, preserving precision.
+| Property | Values | Bits Required |
+|----------|--------|---------------|
+| **Suit** | 4 (Clubs, Diamonds, Hearts, Spades) | 2 bits (`00`–`11`) |
+| **Rank** | 13 (Ace through King) | 4 bits (`0001`–`1101`) |
+| **Total** | — | **6 bits** |
+
+The combined 6-bit value fits within the lower 6 bits of a `uint8_t`:
+
+```
+uint8_t layout:  [ 0  0 | S₁ S₀ | R₃ R₂ R₁ R₀ ]
+                   ↑       ↑           ↑
+                 unused   Suit        Rank
+```
+
+### Waste Analysis
+
+In an unpacked representation, each card occupies a full `uint8_t` (8 bits), wasting 2 bits per card — a **25% overhead**. Over 52 cards:
+
+| Mode | Total Bits | Total Bytes |
+|------|-----------|-------------|
+| Unpacked (1 byte/card) | 416 | 52 |
+| Packed (6 bits/card) | 312 | 39 |
+| **Savings** | 104 bits | **13 bytes (25%)** |
+
+The packing is achieved by weaving consecutive 6-bit values across byte boundaries. Every group of 4 cards produces exactly 3 bytes (4 × 6 = 24 = 3 × 8), creating a clean periodic structure.
+
+### Joker Representation
+
+Jokers use the sentinel value `0x00` (all 6 bits zero). Since valid cards always have a non-zero Rank (Ace = 1 through King = 13), the value `0x00` is unambiguous. When jokers are enabled, the deck contains 54 cards packed into **41 bytes**.
+
+---
+
+## Library Design Philosophy
+
+### Zero Allocation
+
+The `Deck39_Deck` structure contains a fixed-size array of 54 `Deck39_Card` elements. All memory is caller-managed (stack or static), eliminating:
+- `malloc`/`free` lifecycle bugs
+- Heap fragmentation
+- Hidden allocation failures
+
+### Namespace Isolation
+
+All public symbols use the `deck39_` prefix (functions) or `DECK39_` prefix (types, enums, macros). This prevents symbol collisions when `libdeck39` is linked into larger projects — a critical property for any reusable C library.
+
+### Stack-Based Draw Model
+
+The `top_index` field acts as a stack pointer. Drawing a card increments the index without modifying the underlying array, enabling:
+- **O(1) draw** — index increment
+- **O(1) reset** — index reset to 0
+- **Non-destructive shuffles** — `deck39_shuffle()` only permutes undrawn cards
+
+---
 
 ## Libraries and Utilities
-- `<stdint.h>`: The project mandates explicit primitive sizes. It relies wholly on `uint8_t`, `uint32_t`, etc., guaranteeing consistent and resilient behavior across diverse machine architectures compared to conventional `int` usage.
-- `<stdbool.h>`: Used contextually as a more readable alias for logical truths regarding deck emptiness checks.
-- `<assert.h>`: Utilized predominantly in test scripts to rigorously benchmark encode/decode equality logic paths.
-- `<time.h>` and `<stdlib.h>`: Standard inclusion for pseudo-random number generation via `rand()` mathematically bounded modulo operations to establish entropy for deck permutations (shuffles).
+
+| Header | Purpose | Used By |
+|--------|---------|---------|
+| `<stdint.h>` | Fixed-width types (`uint8_t`, `uint32_t`) for cross-platform consistency | `deck.h`, `deck.c` |
+| `<stdbool.h>` | Boolean type for `deck39_is_empty()` and `with_jokers` field | `deck.h`, `deck.c` |
+| `<stdlib.h>` | `rand()` for Fisher-Yates shuffle entropy | `deck.c` |
+| `<stdio.h>` | `snprintf()` for safe string formatting in `deck39_card_to_string()` | `deck.c` |
+| `<assert.h>` | Assertion macros for test harness validation | `tests/test_deck.c` |
+| `<time.h>` | `time()` for PRNG seeding via `srand()` | `tests/test_deck.c`, `examples/` |
+
+> **Note:** The public header (`deck.h`) depends only on `<stdint.h>` and `<stdbool.h>`. Implementation headers (`<stdlib.h>`, `<stdio.h>`) are confined to `deck.c` and never leak into consumer code.

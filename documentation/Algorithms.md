@@ -1,21 +1,94 @@
 # Algorithms
 
-## Shuffle Mechanism
-**Implementation:** Fisher-Yates Algorithm.
+## Fisher-Yates Shuffle — `deck39_shuffle()`
 
-To inject randomness across the deck dynamically, the Fisher-Yates formulation operates on an array sequence moving inversely. Starting from the highest inclusive undealt card index descending, it swaps exactly one arbitrary card from an earlier bounds with the iterator's position.
+**Implementation:** Modern Fisher-Yates (Knuth) in-place shuffle.
 
-- **Time Complexity:** $O(N)$ strictly, where $N$ pertains inherently only to the undealt available length of the target array, avoiding looping over drawn indices.
-- **Space Complexity:** $O(1)$. Utilizing a solitary intermediary `Card` variable handles the pointer swap locally, thereby preserving structural integrity. 
+### How It Works
 
-## Encapsulation Encoding/Decoding Bit-Shifting
-**Implementation:** Constant Time Big-Endian Bitwise Insertion.
+Starting from the last undrawn card and iterating backwards, each card is swapped with a uniformly random card from the remaining unvisited range (including itself). This produces an unbiased permutation in a single pass.
 
-By identifying that mathematical overlap behaves in a deterministic periodicity corresponding heavily modulo 4 logic patterns per card cycle ($4 \times 6 = 24 / 8 = 3$), we deploy discrete bitwise alignments traversing $i \pmod 4$:
-- Step `0`: Inserts exclusively the top 6 bits shifted firmly by `<< 2` against the current byte.
-- Step `1`: Sifts standard boundaries assigning top portions with `>> 4` cascading to `<< 4` into proceeding indices.
-- Step `2`: Assumes the secondary bit fragment cascading components forward identically using `>> 2` cascading to `<< 6`.
-- Step `3`: Rounds out the mathematical period capturing all remaining 6-bits organically terminating at byte closure.
+```
+for i = (remaining - 1) down to 1:
+    j = random integer in [0, i]
+    swap cards[top_index + i] ↔ cards[top_index + j]
+```
 
-- **Time Complexity:** $O(N)$ mapped sequentially scaling across $N$ elements statically resolving in highly predictable sequential iterations.
-- **Space Complexity:** $O(1)$ dynamic requirement (relying only on caller constraints). Given arrays must fit rigidly static block capacities (39 bytes buffer bounds for exactly 52 parameters), the auxiliary allocation inside compression cycles encompasses identically just integer trackers resulting in an absolutely flat ceiling.
+Only cards from `top_index` to `size - 1` participate; already-drawn cards are untouched.
+
+### Complexity
+
+| Metric | Value | Rationale |
+|--------|-------|-----------|
+| **Time** | O(N) | Single pass over N undrawn cards |
+| **Space** | O(1) | One temporary `Deck39_Card` variable for swaps |
+
+### Why Fisher-Yates?
+
+- **Unbiased**: Every permutation of N elements is equally likely, provided the PRNG is uniform.
+- **In-place**: No auxiliary array required — swaps happen within the existing `cards[]` array.
+- **Optimal**: O(N) is the theoretical minimum for generating a random permutation.
+
+> **PRNG Advisory:** The library uses `rand()` from `<stdlib.h>`. Callers **must** seed the generator via `srand()` before the first shuffle. For applications requiring cryptographic randomness, replace the `rand() % (i + 1)` call with a secure alternative (e.g., `arc4random_uniform()` on BSD/macOS, or reading from `/dev/urandom`).
+
+---
+
+## 6-Bit Bitwise Packing — `deck39_encode()` / `deck39_decode()`
+
+**Implementation:** Deterministic big-endian bitwise insertion with modulo-4 periodicity.
+
+### Packing Layout
+
+Every 4 cards (4 × 6 = 24 bits) fill exactly 3 bytes (3 × 8 = 24 bits):
+
+```
+Card 0:  [v₅ v₄ v₃ v₂ v₁ v₀]
+Card 1:  [v₅ v₄ v₃ v₂ v₁ v₀]
+Card 2:  [v₅ v₄ v₃ v₂ v₁ v₀]
+Card 3:  [v₅ v₄ v₃ v₂ v₁ v₀]
+         ────────────────────────
+Byte 0:  [0₅ 0₄ 0₃ 0₂ 0₁ 0₀ 1₅ 1₄]
+Byte 1:  [1₃ 1₂ 1₁ 1₀ 2₅ 2₄ 2₃ 2₂]
+Byte 2:  [2₁ 2₀ 3₅ 3₄ 3₃ 3₂ 3₁ 3₀]
+```
+
+### Shift Operations per Card Position
+
+| Position `i % 4` | Encoding Operations | Decoding Operations |
+|:-:|---|---|
+| **0** | `byte[n] \|= (v << 2)` | `v = (byte[n] >> 2) & 0x3F` |
+| **1** | `byte[n] \|= (v >> 4)`; `byte[n+1] \|= (v << 4)` | `v = (byte[n] & 0x03) << 4 \| (byte[n+1] >> 4)` |
+| **2** | `byte[n] \|= (v >> 2)`; `byte[n+1] \|= (v << 6)` | `v = (byte[n] & 0x0F) << 2 \| (byte[n+1] >> 6)` |
+| **3** | `byte[n] \|= v` | `v = byte[n] & 0x3F` |
+
+The pattern repeats with a strict period of 4, ensuring each card's 6 bits are placed without padding or waste.
+
+### Complexity
+
+| Metric | Value | Rationale |
+|--------|-------|-----------|
+| **Time** | O(N) | Single sequential pass over N cards; constant work per card |
+| **Space** | O(1) | Only integer index trackers used internally |
+
+### Why This Approach?
+
+- **Deterministic**: The modulo-4 pattern maps each card to a fixed bit position with no branching beyond the switch statement.
+- **Lossless**: The `& 0x3F` mask during encoding and decoding guarantees that only the 6 significant bits participate — no data corruption.
+- **Buffer-aware**: All byte-index advances include bounds checks (`if (byte_idx < total_bytes)`) to prevent out-of-bounds writes when `num_cards` is not a multiple of 4.
+
+---
+
+## Complexity Summary
+
+| Function | Time | Space | Notes |
+|----------|------|-------|-------|
+| `deck39_init()` | O(N) | O(1) | N = 52 or 54 |
+| `deck39_shuffle()` | O(N) | O(1) | Fisher-Yates, undrawn cards only |
+| `deck39_draw()` | O(1) | O(1) | Index increment |
+| `deck39_peek()` | O(1) | O(1) | Index read |
+| `deck39_cards_remaining()` | O(1) | O(1) | Arithmetic subtraction |
+| `deck39_is_empty()` | O(1) | O(1) | Comparison |
+| `deck39_reset()` | O(1) | O(1) | Index reset |
+| `deck39_card_to_string()` | O(1) | O(1) | Table lookup + `snprintf` |
+| `deck39_encode()` | O(N) | O(1) | Bitwise packing |
+| `deck39_decode()` | O(N) | O(1) | Bitwise unpacking |
