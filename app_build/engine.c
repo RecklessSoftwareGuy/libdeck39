@@ -1,186 +1,179 @@
 #include "engine.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /**
- * Loads the deck from the specified file.
- * Returns true if successful. The count of undrawn cards is written into `out_undrawn`.
+ * @file engine.c
+ * @brief File-backed persistence engine for libdeck39.
+ *
+ * Each operation loads the deck from disk, delegates to the core
+ * deck39_* library function, and writes the result back.
+ *
+ * File format: [packed_cards][top_index]
+ *   - packed_cards: 39 bytes (52 cards) or 41 bytes (54 cards)
+ *   - top_index:    1 byte (index of next card to draw)
+ *   - Total:        40 or 42 bytes
  */
-static bool load_deck(const char *filename, Deck39_Deck *deck, uint8_t *out_undrawn) {
+
+/* ── Internal I/O ───────────────────────────────────────────────────── */
+
+/**
+ * Loads a deck from disk. Returns true on success.
+ * Uses a stack buffer — no malloc needed (max packed size is 41 bytes).
+ */
+static bool load_deck(const char *filename, Deck39_Deck *deck) {
     FILE *f = fopen(filename, "rb");
     if (!f) return false;
 
-    // Read all bytes to find out sizes
+    /* Determine file size to infer deck size */
     fseek(f, 0, SEEK_END);
     long file_size = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    if (file_size < 1) {
+    if (file_size < 2) {
         fclose(f);
         return false;
     }
 
-    // Determine deck size from file length.
-    // 52 cards = 39 bytes + 1 byte pointer = 40 bytes.
-    // 54 cards = 41 bytes + 1 byte pointer = 42 bytes.
-    uint8_t size = 0;
-    long packed_size = file_size - 1;
+    long packed_size = file_size - 1; /* last byte is top_index */
+    uint8_t size;
+
     if (packed_size == DECK39_PACKED_52) {
         size = 52;
     } else if (packed_size == DECK39_PACKED_54) {
         size = 54;
     } else {
-        // Unknown or invalid file size
         fclose(f);
         return false;
     }
 
-    uint8_t *buffer = malloc(packed_size);
-    if (!buffer) {
+    /* Stack buffer — 41 bytes max, no heap allocation needed */
+    uint8_t buffer[DECK39_PACKED_54];
+
+    if (fread(buffer, 1, (size_t)packed_size, f) != (size_t)packed_size) {
         fclose(f);
         return false;
     }
 
-    if (fread(buffer, 1, packed_size, f) != (size_t)packed_size) {
-        free(buffer);
-        fclose(f);
-        return false;
-    }
-
-    uint8_t undrawn;
-    if (fread(&undrawn, 1, 1, f) != 1) {
-        free(buffer);
+    uint8_t top_index;
+    if (fread(&top_index, 1, 1, f) != 1) {
         fclose(f);
         return false;
     }
 
     fclose(f);
 
+    /* Unpack into the deck structure */
     deck39_decode(buffer, size, deck->cards);
     deck->size = size;
     deck->with_jokers = (size == 54);
-    deck->top_index = 0; // engine uses 0 as top always, undrawn controls how many are active
+    deck->top_index = top_index;
 
-    *out_undrawn = undrawn;
-    free(buffer);
     return true;
 }
 
 /**
- * Saves the deck back to the specified file along with the undrawn pointer.
+ * Saves a deck to disk. Returns true on success.
+ * Checks all fwrite return values to detect silent write failures.
  */
-static bool save_deck(const char *filename, const Deck39_Deck *deck, uint8_t undrawn) {
+static bool save_deck(const char *filename, const Deck39_Deck *deck) {
     FILE *f = fopen(filename, "wb");
     if (!f) return false;
 
     uint32_t packed_size = DECK39_PACKED_SIZE(deck->size);
-    uint8_t *buffer = calloc(1, packed_size);
-    if (!buffer) {
+
+    /* Stack buffer — 41 bytes max */
+    uint8_t buffer[DECK39_PACKED_54];
+    memset(buffer, 0, sizeof(buffer));
+
+    deck39_encode(deck->cards, deck->size, buffer);
+
+    /* Write packed cards — check return value */
+    if (fwrite(buffer, 1, packed_size, f) != packed_size) {
         fclose(f);
         return false;
     }
 
-    deck39_encode(deck->cards, deck->size, buffer);
-    
-    fwrite(buffer, 1, packed_size, f);
-    fwrite(&undrawn, 1, 1, f);
+    /* Write top_index as the trailing byte */
+    uint8_t top = deck->top_index;
+    if (fwrite(&top, 1, 1, f) != 1) {
+        fclose(f);
+        return false;
+    }
 
-    free(buffer);
     fclose(f);
     return true;
 }
 
+/* ── Public API ─────────────────────────────────────────────────────── */
+
 bool engine_init(const char *filename, bool with_jokers) {
     Deck39_Deck deck;
     deck39_init(&deck, with_jokers);
-    return save_deck(filename, &deck, deck.size);
+    return save_deck(filename, &deck);
 }
 
 bool engine_shuffle(const char *filename) {
     Deck39_Deck deck;
-    uint8_t undrawn;
-    if (!load_deck(filename, &deck, &undrawn)) return false;
+    if (!load_deck(filename, &deck)) return false;
 
-    if (undrawn > 1) {
-        // We only shuffle the undrawn cards (indices 0 to undrawn - 1)
-        // using Fisher-Yates approach.
-        for (uint8_t i = undrawn - 1; i > 0; i--) {
-            uint8_t j = (uint8_t)(rand() % (i + 1));
-            Deck39_Card temp = deck.cards[i];
-            deck.cards[i] = deck.cards[j];
-            deck.cards[j] = temp;
-        }
-    }
+    /* Delegate to the core library's Fisher-Yates implementation */
+    deck39_shuffle(&deck);
 
-    return save_deck(filename, &deck, undrawn);
+    return save_deck(filename, &deck);
 }
 
-Deck39_Card engine_peek(const char *filename) {
+bool engine_peek(const char *filename, Deck39_Card *out) {
+    if (!out) return false;
+
     Deck39_Deck deck;
-    uint8_t undrawn;
-    Deck39_Card invalid = {0};
+    if (!load_deck(filename, &deck)) return false;
+    if (deck39_is_empty(&deck)) return false;
 
-    if (!load_deck(filename, &deck, &undrawn)) return invalid;
-    if (undrawn == 0) return invalid;
-
-    return deck.cards[0];
+    *out = deck39_peek(&deck);
+    return true;
 }
 
-Deck39_Card engine_draw(const char *filename) {
+bool engine_draw(const char *filename, Deck39_Card *out) {
+    if (!out) return false;
+
     Deck39_Deck deck;
-    uint8_t undrawn;
-    Deck39_Card invalid = {0};
+    if (!load_deck(filename, &deck)) return false;
+    if (deck39_is_empty(&deck)) return false;
 
-    if (!load_deck(filename, &deck, &undrawn)) return invalid;
-    if (undrawn == 0) return invalid;
+    *out = deck39_draw(&deck);
 
-    Deck39_Card drawn = deck.cards[0];
-    
-    // Move the drawn card to the bottom, right before the previously drawn cards.
-    // The previously drawn cards are from index `undrawn` to `size - 1`.
-    // Valid undrawn cards are 0 to `undrawn - 1`.
-    // So we shift cards 1 to `undrawn - 1` left by 1, and put the drawn card at `undrawn - 1`.
-    for (uint8_t i = 1; i < deck.size; i++) {
-        deck.cards[i - 1] = deck.cards[i];
-    }
-    deck.cards[deck.size - 1] = drawn;
-    
-    undrawn--;
-    save_deck(filename, &deck, undrawn);
-    return drawn;
+    if (!save_deck(filename, &deck)) return false;
+    return true;
 }
 
 bool engine_discard(const char *filename) {
     Deck39_Deck deck;
-    uint8_t undrawn;
+    if (!load_deck(filename, &deck)) return false;
+    if (deck39_is_empty(&deck)) return false;
 
-    if (!load_deck(filename, &deck, &undrawn)) return false;
-    if (undrawn == 0) return false;
+    deck39_discard(&deck);
 
-    Deck39_Card discarded = deck.cards[0];
-    
-    // Shift top card to bottom
-    for (uint8_t i = 1; i < deck.size; i++) {
-        deck.cards[i - 1] = deck.cards[i];
-    }
-    deck.cards[deck.size - 1] = discarded;
-    
-    undrawn--;
-    return save_deck(filename, &deck, undrawn);
+    return save_deck(filename, &deck);
 }
 
-int engine_get_undrawn_count(const char *filename) {
+int engine_remaining(const char *filename) {
     Deck39_Deck deck;
-    uint8_t undrawn;
-    if (!load_deck(filename, &deck, &undrawn)) return -1;
-    return undrawn;
+    if (!load_deck(filename, &deck)) return -1;
+    return (int)deck39_cards_remaining(&deck);
 }
 
-bool engine_reset_undrawn(const char *filename) {
+int engine_count(const char *filename) {
     Deck39_Deck deck;
-    uint8_t undrawn;
-    if (!load_deck(filename, &deck, &undrawn)) return false;
+    if (!load_deck(filename, &deck)) return -1;
+    return (int)deck.size;
+}
 
-    return save_deck(filename, &deck, deck.size);
+bool engine_reset(const char *filename) {
+    Deck39_Deck deck;
+    if (!load_deck(filename, &deck)) return false;
+
+    deck39_reset(&deck);
+
+    return save_deck(filename, &deck);
 }
