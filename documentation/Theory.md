@@ -1,7 +1,7 @@
 # Theory
 
 ## Introduction
-
+.0
 `deck_engine` is a CLI/interactive application for locally storing and manipulating standard playing card decks. At its core, the engine is powered by `libdeck39` — a zero-allocation C99 library that encodes each card into exactly **6 bits**, enabling a full 52-card deck to be stored in just **39 bytes** on disk.
 
 The application is structured as three layers:
