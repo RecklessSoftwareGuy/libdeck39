@@ -1,10 +1,13 @@
 # Theory
 
 ## Introduction
+.0
+`deck_engine` is a CLI/interactive application for locally storing and manipulating standard playing card decks. At its core, the engine is powered by `libdeck39` — a zero-allocation C99 library that encodes each card into exactly **6 bits**, enabling a full 52-card deck to be stored in just **39 bytes** on disk.
 
-`libdeck39` is a zero-allocation C99 library designed for compact representation and manipulation of standard playing card decks. The library encodes each card into exactly **6 bits**, enabling a full 52-card deck to be stored in just **39 bytes** — a 25% reduction over naive `uint8_t`-per-card storage.
-
-Every design decision prioritizes predictability: no dynamic memory, no hidden state, and deterministic performance characteristics across all operations.
+The application is structured as three layers:
+1. **Core library** (`deck.c`) — card encoding, shuffling, drawing
+2. **Persistence engine** (`engine.c`) — file I/O wrapper around the core
+3. **Frontend** (`main.c`) — CLI and interactive REPL
 
 ---
 
@@ -28,15 +31,13 @@ uint8_t layout:  [ 0  0 | S₁ S₀ | R₃ R₂ R₁ R₀ ]
 
 ### Waste Analysis
 
-In an unpacked representation, each card occupies a full `uint8_t` (8 bits), wasting 2 bits per card — a **25% overhead**. Over 52 cards:
-
 | Mode | Total Bits | Total Bytes |
 |------|-----------|-------------|
 | Unpacked (1 byte/card) | 416 | 52 |
 | Packed (6 bits/card) | 312 | 39 |
 | **Savings** | 104 bits | **13 bytes (25%)** |
 
-The packing is achieved by weaving consecutive 6-bit values across byte boundaries. Every group of 4 cards produces exactly 3 bytes (4 × 6 = 24 = 3 × 8), creating a clean periodic structure.
+The packing is achieved by weaving consecutive 6-bit values across byte boundaries. Every 4 cards produce exactly 3 bytes (4 × 6 = 24 = 3 × 8), creating a clean periodic structure.
 
 ### Joker Representation
 
@@ -44,26 +45,42 @@ Jokers use the sentinel value `0x00` (all 6 bits zero). Since valid cards always
 
 ---
 
-## Library Design Philosophy
+## Storage Format Theory
 
-### Zero Allocation
+### File Layout
 
-The `Deck39_Deck` structure contains a fixed-size array of 54 `Deck39_Card` elements. All memory is caller-managed (stack or static), eliminating:
-- `malloc`/`free` lifecycle bugs
-- Heap fragmentation
-- Hidden allocation failures
+Each `.cards` file stores the complete deck state:
 
-### Namespace Isolation
+```
+[packed_cards (39 or 41 bytes)][top_index (1 byte)]
+```
 
-All public symbols use the `deck39_` prefix (functions) or `DECK39_` prefix (types, enums, macros). This prevents symbol collisions when `libdeck39` is linked into larger projects — a critical property for any reusable C library.
+- **Packed cards**: the entire 52/54-card deck encoded at 6 bits per card
+- **top_index**: a single byte indicating the index of the next card to draw
 
-### Stack-Based Draw Model
+The deck type (52 vs 54) is inferred from the file size:
+- 40 bytes → 52-card deck (39 packed + 1 metadata)
+- 42 bytes → 54-card deck (41 packed + 1 metadata)
 
-The `top_index` field acts as a stack pointer. Drawing a card increments the index without modifying the underlying array, enabling:
-- **O(1) draw** — index increment and return
-- **O(1) discard** — index increment (ignoring return value avoids overhead)
-- **O(1) reset** — index reset to 0
-- **Non-destructive shuffles** — `deck39_shuffle()` only permutes undrawn cards
+### Draw Model
+
+The `top_index` byte acts as a stack pointer. Drawing a card simply increments it — the card array is never shifted or modified. This provides:
+
+| Operation | Complexity | Mechanism |
+|-----------|-----------|-----------|
+| Draw | O(1) | `top_index++`, return `cards[old_top]` |
+| Discard | O(1) | `top_index++` (card value ignored) |
+| Peek | O(1) | Return `cards[top_index]` |
+| Reset | O(1) | `top_index = 0` |
+
+The `remaining` count is computed as `deck_size - top_index`.
+
+### Design Rationale
+
+Storing the entire deck on every save (rather than just the drawn/undrawn boundary) ensures that the `.cards` file is a **complete snapshot** of the deck. This means:
+- No separate index files or metadata databases
+- A single file copy preserves the entire game state
+- The file is self-describing (deck size is computable from file size)
 
 ---
 
@@ -71,11 +88,12 @@ The `top_index` field acts as a stack pointer. Drawing a card increments the ind
 
 | Header | Purpose | Used By |
 |--------|---------|---------|
-| `<stdint.h>` | Fixed-width types (`uint8_t`, `uint32_t`) for cross-platform consistency | `deck.h`, `deck.c` |
-| `<stdbool.h>` | Boolean type for `deck39_is_empty()` and `with_jokers` field | `deck.h`, `deck.c` |
-| `<stdlib.h>` | `rand()` for Fisher-Yates shuffle entropy | `deck.c` |
-| `<stdio.h>` | `snprintf()` for safe string formatting in `deck39_card_to_string()` | `deck.c` |
-| `<assert.h>` | Assertion macros for test harness validation | `tests/test_deck.c` |
-| `<time.h>` | `time()` for PRNG seeding via `srand()` | `tests/test_deck.c`, `examples/` |
+| `<stdint.h>` | Fixed-width types (`uint8_t`, `uint32_t`) | `deck.h`, `deck.c`, `engine.c` |
+| `<stdbool.h>` | Boolean type | `deck.h`, `engine.h` |
+| `<stdlib.h>` | `rand()` for Fisher-Yates shuffle, `srand()` | `deck.c`, `main.c` |
+| `<stdio.h>` | `snprintf()`, `fopen`/`fread`/`fwrite` for file I/O | `deck.c`, `engine.c`, `main.c` |
+| `<string.h>` | `memset()`, `strcmp()`, `strlen()` | `engine.c`, `main.c` |
+| `<time.h>` | `time()` for PRNG seeding | `main.c`, `tests/test_deck.c` |
+| `<assert.h>` | Test assertions | `tests/test_deck.c` |
 
-> **Note:** The public header (`deck.h`) depends only on `<stdint.h>` and `<stdbool.h>`. Implementation headers (`<stdlib.h>`, `<stdio.h>`) are confined to `deck.c` and never leak into consumer code.
+> **Note:** The core library header (`deck.h`) depends only on `<stdint.h>` and `<stdbool.h>`. The engine header (`engine.h`) adds `deck.h`. File I/O headers are confined to the `.c` implementation files.

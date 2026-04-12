@@ -1,17 +1,17 @@
-# libdeck39
+# deck_engine (libdeck39)
 
-A zero-allocation C99 library for encoding a standard deck of playing cards into a compressed **39-byte** binary format using 6-bit-per-card packing.
+A CLI and interactive deck-of-cards app, powered by an optimized 6-bit encoding engine that stores an entire 52-card deck in just **39 bytes** on disk.
 
 ---
 
 ## Features
 
-- **Compact encoding** — 52 cards in exactly 39 bytes (6 bits/card)
-- **Zero dynamic allocation** — all structures fit on the stack
-- **Namespaced API** — all symbols prefixed with `deck39_` to avoid collisions
-- **Joker support** — optional 54-card mode (41 bytes packed)
-- **O(1) draw/peek/reset** — stack-based deck with constant-time operations
-- **Fisher-Yates shuffle** — cryptographically unbiased permutation in O(N)
+- **Persistent deck files** — deck state is saved to `.cards` files (40 bytes total)
+- **Compact encoding** — 52 cards in 39 bytes, 54 cards (with jokers) in 41 bytes
+- **O(1) operations** — draw, peek, discard, and reset are all constant-time
+- **Dual interface** — interactive REPL or single-shot CLI commands
+- **Joker support** — optional 54-card mode with `init jokers`
+- **Fisher-Yates shuffle** — unbiased, in-place permutation
 
 ---
 
@@ -20,55 +20,62 @@ A zero-allocation C99 library for encoding a standard deck of playing cards into
 ### Build
 
 ```bash
-make          # Builds library, runs tests, runs example
-make lib      # Builds libdeck39.a (static) and libdeck39.so (shared) only
-make test     # Builds and runs the test suite
-make clean    # Removes all build artifacts
+make          # Build the deck_engine binary
+make test     # Build and run the 12-test suite
+make clean    # Remove all build artifacts
 ```
 
-### Link Against libdeck39
+### CLI Usage
 
-```c
-#include "deck.h"
-
-int main(void) {
-    Deck39_Deck deck;
-    
-    /* Initialize a standard 52-card deck (no jokers) */
-    deck39_init(&deck, false);
-    
-    /* Shuffle (caller must seed PRNG first: srand(time(NULL))) */
-    deck39_shuffle(&deck);
-    
-    /* Draw the top card */
-    Deck39_Card card = deck39_draw(&deck);
-    
-    /* Print it */
-    char buf[DECK39_CARD_STRING_SIZE];
-    deck39_card_to_string(card, buf, sizeof(buf));
-    
-    /* Encode 52 cards into 39 bytes */
-    uint8_t packed[DECK39_PACKED_52];
-    deck39_encode(deck.cards, deck.size, packed);
-    
-    /* Decode back */
-    Deck39_Card recovered[52];
-    deck39_decode(packed, 52, recovered);
-    
-    return 0;
-}
-```
-
-Compile:
 ```bash
-gcc -std=c99 -Iapp_build your_program.c libdeck39.a -o your_program
+# Create a new deck
+./deck_engine init my.cards
+
+# Initialize with jokers (54 cards)
+./deck_engine init my.cards jokers
+
+# Shuffle, peek, draw, discard
+./deck_engine shuffle my.cards
+./deck_engine peek my.cards        # View top card
+./deck_engine draw my.cards        # Draw top card
+./deck_engine discard my.cards     # Discard top card (silent)
+
+# Query state
+./deck_engine remaining my.cards   # Undrawn card count
+./deck_engine count my.cards       # Total deck size
+./deck_engine reset my.cards       # Reset draw pointer
+```
+
+### Interactive Mode
+
+```bash
+./deck_engine my.cards
+```
+
+Opens a REPL where you type commands directly:
+
+```
+Deck Engine — Interactive Mode
+File: my.cards
+Commands: init [jokers], shuffle, peek, draw, discard,
+          remaining, count, reset, help, quit
+
+> init
+Deck initialized (52 cards). Saved to my.cards
+> shuffle
+Deck shuffled.
+> draw
+Drawn: Queen of Diamonds
+> peek
+Jack of Spades
+> remaining
+50 cards remaining.
+> quit
 ```
 
 ---
 
 ## 6-Bit Card Schema
-
-Each card occupies exactly 6 bits within a `uint8_t`:
 
 ```
 Byte layout:  [ 0  0 | S  S | R  R  R  R ]
@@ -87,53 +94,79 @@ Byte layout:  [ 0  0 | S  S | R  R  R  R ]
 
 ---
 
-## API Reference
+## File Format — `.cards`
 
-### Types
+Each `.cards` file stores a complete deck state in a minimal binary format:
 
-| Type | Description |
-|------|-------------|
-| `Deck39_Card` | Single card — `uint8_t data` with 6-bit encoding |
-| `Deck39_Deck` | Stack-based deck holding up to 54 cards |
-| `Deck39_Suit` | Enum: `DECK39_SUIT_CLUBS` .. `DECK39_SUIT_SPADES` |
-| `Deck39_Rank` | Enum: `DECK39_RANK_ACE` .. `DECK39_RANK_KING` |
+```
+┌─────────────────────────────────┬────────────┐
+│  Packed Cards (39 or 41 bytes)  │  top_index │
+│  6-bit-per-card encoding        │  (1 byte)  │
+└─────────────────────────────────┴────────────┘
+```
 
-### Macros
+| Deck Type | Packed Size | + top_index | Total |
+|-----------|------------|-------------|-------|
+| 52 cards (standard) | 39 bytes | 1 byte | **40 bytes** |
+| 54 cards (with jokers) | 41 bytes | 1 byte | **42 bytes** |
 
-| Macro | Value | Description |
-|-------|-------|-------------|
-| `DECK39_JOKER` | `0` | Sentinel value for joker cards |
-| `DECK39_PACKED_52` | `39` | Packed size for 52 cards |
-| `DECK39_PACKED_54` | `41` | Packed size for 54 cards |
-| `DECK39_PACKED_SIZE(n)` | `ceil(n×6/8)` | Packed size for arbitrary N |
-| `DECK39_CARD_STRING_SIZE` | `32` | Minimum buffer for `deck39_card_to_string` |
-
-### Functions
-
-| Function | Time | Description |
-|----------|------|-------------|
-| `deck39_init(deck, with_jokers)` | O(N) | Initialize 52 or 54 cards |
-| `deck39_shuffle(deck)` | O(N) | Fisher-Yates shuffle of undrawn cards |
-| `deck39_draw(deck)` | O(1) | Draw and remove top card |
-| `deck39_peek(deck)` | O(1) | View top card without removal |
-| `deck39_cards_remaining(deck)` | O(1) | Count of undrawn cards |
-| `deck39_is_empty(deck)` | O(1) | Check if all cards drawn |
-| `deck39_reset(deck)` | O(1) | Reset draw pointer (preserves order) |
-| `deck39_card_to_string(card, buf, size)` | O(1) | Format card as human-readable string |
-| `deck39_encode(cards, n, packed)` | O(N) | Pack cards into 6-bit byte stream |
-| `deck39_decode(packed, n, cards)` | O(N) | Unpack byte stream into cards |
+The `top_index` byte tracks which card is next to draw. `remaining = deck_size - top_index`.
 
 ---
 
-## Complexity Analysis
+## Architecture
 
-| Operation | Time | Space | Notes |
-|-----------|------|-------|-------|
-| Init | O(N) | O(1) | N = 52 or 54; fills pre-allocated array |
-| Shuffle | O(N) | O(1) | Fisher-Yates; single temp variable |
-| Draw / Peek | O(1) | O(1) | Index increment only |
-| Encode / Decode | O(N) | O(1) | Sequential bitwise pass; no allocation |
-| Reset | O(1) | O(1) | Pointer reset |
+```
+┌──────────────────────────────────────────┐
+│  main.c — CLI / Interactive Frontend     │
+│  Parses commands, renders output         │
+└──────────────┬───────────────────────────┘
+               │ calls engine_*()
+┌──────────────▼───────────────────────────┐
+│  engine.c — Persistence Layer            │
+│  load_deck() ↔ save_deck()              │
+│  Delegates to deck39_* for all logic     │
+└──────────────┬───────────────────────────┘
+               │ calls deck39_*()
+┌──────────────▼───────────────────────────┐
+│  deck.c — Core Library                   │
+│  Card encoding, shuffle, draw, peek      │
+│  Zero-allocation, O(1) operations        │
+└──────────────────────────────────────────┘
+```
+
+---
+
+## API Reference
+
+### Engine Functions (`engine.h`)
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `engine_init(file, jokers)` | `bool` | Create and save a new deck |
+| `engine_shuffle(file)` | `bool` | Shuffle undrawn cards and save |
+| `engine_peek(file, &card)` | `bool` | View top card (no file modification) |
+| `engine_draw(file, &card)` | `bool` | Draw top card and save |
+| `engine_discard(file)` | `bool` | Discard top card and save |
+| `engine_remaining(file)` | `int` | Undrawn count (-1 on error) |
+| `engine_count(file)` | `int` | Total deck size (-1 on error) |
+| `engine_reset(file)` | `bool` | Reset draw pointer and save |
+
+### Core Library Functions (`deck.h`)
+
+| Function | Time | Description |
+|----------|------|-------------|
+| `deck39_init(deck, jokers)` | O(N) | Initialize 52 or 54 cards |
+| `deck39_shuffle(deck)` | O(N) | Fisher-Yates shuffle |
+| `deck39_draw(deck)` | O(1) | Draw top card |
+| `deck39_discard(deck)` | O(1) | Discard top card |
+| `deck39_peek(deck)` | O(1) | View top card |
+| `deck39_cards_remaining(deck)` | O(1) | Undrawn count |
+| `deck39_is_empty(deck)` | O(1) | Empty check |
+| `deck39_reset(deck)` | O(1) | Reset draw pointer |
+| `deck39_card_to_string(card, buf, sz)` | O(1) | Card → string |
+| `deck39_encode(cards, n, packed)` | O(N) | Pack to 6-bit stream |
+| `deck39_decode(packed, n, cards)` | O(N) | Unpack from 6-bit stream |
 
 ---
 
@@ -142,17 +175,18 @@ Byte layout:  [ 0  0 | S  S | R  R  R  R ]
 ```
 libdeck39/
 ├── app_build/
-│   ├── deck.h          # Public API header (Source of Truth)
-│   └── deck.c          # Library implementation
+│   ├── deck.h          # Core library API header
+│   ├── deck.c          # Core library implementation
+│   ├── engine.h        # Persistence engine API
+│   ├── engine.c        # File I/O persistence layer
+│   └── main.c          # CLI / interactive frontend
 ├── tests/
-│   └── test_deck.c     # Assertion-based test suite
-├── examples/
-│   └── example_usage.c # Usage demonstration
+│   └── test_deck.c     # 12-test assertion suite (core + engine)
 ├── documentation/
 │   ├── Theory.md       # Encoding theory and design rationale
 │   ├── Algorithms.md   # Algorithm analysis and complexity
-│   └── Runtime.md      # Build, execution, and integration guide
-├── Makefile            # Build system (static + shared lib)
+│   └── Runtime.md      # Build, execution, and usage guide
+├── Makefile            # Build system
 └── README.md           # This file
 ```
 
