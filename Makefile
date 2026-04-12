@@ -1,30 +1,37 @@
 # ─────────────────────────────────────────────────────────────────────
-# deck_engine — Build System
-# Produces: deck_engine (CLI/Interactive app), test suite
+# libdeck39 — Build System
+# Produces: static library, shared library, test suite, example binary
 # ─────────────────────────────────────────────────────────────────────
 
 CC       = gcc
+AR       = ar
 CFLAGS   = -Wall -Wextra -Werror -std=c99
+LDFLAGS  =
 
 # ── Sources ──────────────────────────────────────────────────────────
-LIB_SRC  = app_build/deck.c app_build/engine.c
+LIB_SRC  = app_build/deck.c
 LIB_OBJ  = $(LIB_SRC:.c=.o)
-APP_SRC  = app_build/main.c
-APP_OBJ  = $(APP_SRC:.c=.o)
 
 # ── Outputs ──────────────────────────────────────────────────────────
-ENGINE   = deck_engine
+STATIC   = libdeck39.a
+SHARED   = libdeck39.so
 TEST_BIN = tests/test_deck
+EX_BIN   = examples/example_usage
 
 # ── Phony targets ────────────────────────────────────────────────────
-.PHONY: all test clean
+.PHONY: all lib test example clean
 
-all: $(ENGINE)
+all: lib test example
 
-# ── Engine binary ────────────────────────────────────────────────────
+# ── Library ──────────────────────────────────────────────────────────
 
-$(ENGINE): $(LIB_OBJ) $(APP_OBJ)
-	$(CC) $(CFLAGS) $^ -o $@
+lib: $(STATIC) $(SHARED)
+
+$(STATIC): $(LIB_OBJ)
+	$(AR) rcs $@ $^
+
+$(SHARED): $(LIB_SRC)
+	$(CC) $(CFLAGS) -fPIC -shared $< -o $@
 
 app_build/%.o: app_build/%.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -35,10 +42,19 @@ test: $(TEST_BIN)
 	@echo ""
 	@./$(TEST_BIN)
 
-$(TEST_BIN): tests/test_deck.c $(LIB_OBJ)
-	$(CC) $(CFLAGS) -Iapp_build $< $(LIB_OBJ) -o $@
+$(TEST_BIN): tests/test_deck.c $(STATIC)
+	$(CC) $(CFLAGS) -Iapp_build $< $(STATIC) -o $@
+
+# ── Example program ─────────────────────────────────────────────────
+
+example: $(EX_BIN)
+	@echo ""
+	@./$(EX_BIN)
+
+$(EX_BIN): examples/example_usage.c $(STATIC)
+	$(CC) $(CFLAGS) -Iapp_build $< $(STATIC) -o $@
 
 # ── Cleanup ──────────────────────────────────────────────────────────
 
 clean:
-	rm -f $(LIB_OBJ) $(APP_OBJ) $(ENGINE) $(TEST_BIN) tests/_test_tmp.cards
+	rm -f $(LIB_OBJ) $(STATIC) $(SHARED) $(TEST_BIN) $(EX_BIN)

@@ -18,7 +18,6 @@
 
 # Libraries
 *.lib
-*.a
 *.la
 *.lo
 
@@ -59,12 +58,9 @@ dkms.conf
 .gemini/
 AGENTS.md
 
-# ── deck_engine build outputs ────────────────────────────────────────
-deck_engine
+# ── libdeck39 build outputs ──────────────────────────────────────────
+libdeck39.a
+libdeck39.so
 tests/test_deck
 examples/example_usage
-*.cards
-tests/_test_tmp.cards
-
-# ── User data files ─────────────────────────────────────────────────
 *.cards
