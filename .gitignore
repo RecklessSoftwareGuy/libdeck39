@@ -62,6 +62,8 @@ AGENTS.md
 # ── deck_engine build outputs ────────────────────────────────────────
 deck_engine
 tests/test_deck
+examples/example_usage
+*.cards
 tests/_test_tmp.cards
 
 # ── User data files ─────────────────────────────────────────────────
