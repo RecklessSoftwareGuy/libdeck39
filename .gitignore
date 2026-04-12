@@ -63,3 +63,4 @@ libdeck39.a
 libdeck39.so
 tests/test_deck
 examples/example_usage
+*.cards
